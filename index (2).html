@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>True Cut Live</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+body{margin:0;background:#12141d;color:#eef0f6;font:16px system-ui,sans-serif;padding:14px}h1{margin:0 0 12px;font-size:26px}[hidden]{display:none!important}
+main{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}@media(min-width:760px){main{grid-template-columns:320px minmax(0,1fr)}}
+.box{background:#1f2331;border-radius:14px;padding:14px}canvas,#watch{width:100%;background:#000;border-radius:12px;aspect-ratio:16/9}
+button,input,.btn{font:inherit;border:0;border-radius:10px;padding:10px 14px;background:#353b50;color:#fff;cursor:pointer;margin:4px 0}.go{background:#ffc62b;color:#1b2030;font-weight:700}.red{background:#d63b4a}input{background:#12141d;max-width:100%}
+#log{height:220px;overflow-y:auto;overflow-wrap:anywhere}
+#cv{touch-action:none;cursor:move;aspect-ratio:auto;width:auto;max-width:100%;max-height:75vh;display:block;margin:auto}select{font:inherit;padding:8px;border-radius:10px}
+</style></head><body>
+<h1>True Cut Live</h1>
+<main>
+<div class="box">
+ <div id="host"><button id="go" class="go">Go live</button> <button id="end" class="red" disabled>End stream</button>
+  <p id="info">You’re offline.</p><button id="copy">Copy watch link</button><br>
+  <button id="black">Hide screen</button> <button id="mute">Mute mic</button><br>
+  <label class="btn">Play a video file<input id="file" type="file" accept="video/*" hidden></label> <button id="cam">Back to camera</button><br>
+  <label>Chat on stream <select id="pop"><option value="box">Chat box</option><option value="pop">Pop-ups</option><option value="off">Off</option></select></label><br>
+  <label>Stream shape <select id="shape"><option value="wide">Wide</option><option value="short">Shorts (tall)</option></select></label><br>
+  <label>Video size <input id="vs" type="range" min="0.2" max="3" step="0.05" value="1"></label><br><label>Chat size <input id="cs2" type="range" min="0.5" max="2" step="0.1" value="1"></label><br>
+  <p>Drag the video or chat box on the preview to move it.</p><button id="reset">Reset layout</button> <button id="screen">Share screen</button><br>
+  <button id="brb">Be right back</button> <label><input id="badge" type="checkbox" checked> LIVE timer</label><br><input id="banner" placeholder="Banner text" maxlength="40"><br>
+  <span id="sfx"></span></div>
+ <div id="ytbox"><h3>YouTube</h3><input id="key" type="password" placeholder="Stream key"><br><input id="pw" type="password" placeholder="Your relay password"><br><button id="yt" class="go">Start on YouTube</button><p id="ys">Press Go live first.</p>
+  <details><summary>YouTube chat and viewers (optional)</summary><input id="api" type="password" placeholder="YouTube API key"><br><input id="vid" placeholder="Live video link"><br><button id="chatgo">Connect chat</button><p id="cs"></p></details></div>
+ <h3>Live chat</h3><div id="log"></div>
+ <input id="name" placeholder="Nickname" maxlength="20"><br><input id="msg" placeholder="Say something" maxlength="200"> <button id="send">Send</button>
+</div>
+<div><canvas id="cv" width="1280" height="720"></canvas><video id="watch" autoplay playsinline muted controls hidden></video></div>
+</main>
+<video id="me" playsinline muted hidden></video><video id="scr" playsinline muted hidden></video><video id="clip" playsinline loop hidden></video>
+<script>
+const $=i=>document.getElementById(i),g=$('cv').getContext('2d'),room=location.hash.startsWith('#watch=')?location.hash.slice(7):null;
+let peer,conn,local,out,ac,dest,black=false,source='me',brb=false,liveAt=0,vx=.5,vy=.5,cx=.03,cy=.5,area=[0,0,0,0],shown=[];const viewers=new Set();
+const info=t=>$('info').textContent=t;
+function add(m){const p=document.createElement('div');p.textContent=m.name+': '+m.text;$('log').append(p);$('log').scrollTop=1e9;shown.push({...m,at:Date.now()});shown=shown.slice(-8)}
+function toAll(d){for(const c of viewers)if(c.open)c.send(d)}
+const clean=d=>({name:String(d.name||'Viewer').slice(0,20),text:String(d.text||'').slice(0,200)});
+$('send').onclick=()=>{const text=$('msg').value.trim();if(!text)return;const m={name:$('name').value||(room?'Viewer':'Host'),text};
+ if(room){if(conn?.open)conn.send(m)}else{add(m);toAll({chat:m})}$('msg').value=''};
+$('msg').onkeydown=e=>{if(e.key=='Enter')$('send').click()};
+if(room){ // viewer
+ $('host').hidden=true;$('ytbox').hidden=true;$('cv').hidden=true;$('watch').hidden=false;
+ peer=new Peer();
+ peer.on('open',()=>{conn=peer.connect(room);conn.on('data',d=>{if(d.chat)add(d.chat);if(d.end){add({name:'Stream',text:'The stream ended.'});$('watch').srcObject=null}});conn.on('open',()=>add({name:'Stream',text:'Connected. Unmute the video to hear it.'}))});
+ peer.on('call',c=>{c.answer();c.on('stream',s=>{$('watch').srcObject=s;$('watch').play().catch(()=>{})})});
+ peer.on('error',()=>add({name:'Stream',text:'Couldn’t connect. The stream may be offline. Reload to try again.'}));
+}
+function fit(t,w){while(t&&g.measureText(t).width>w)t=t.slice(0,-1);return t}
+function draw(){const c=$('cv'),W=c.width,H=c.height,v=$(source),mode=$('pop').value;g.fillStyle='#000';g.fillRect(0,0,W,H);if(black)return;
+ if(brb){g.fillStyle='#2b2350';g.fillRect(0,0,W,H);g.textAlign='center';g.fillStyle='#ffc62b';g.font='bold 64px system-ui';g.fillText('Be right back',W/2,H/2);g.textAlign='left';return}
+ if(v.videoWidth){const k=Math.min(W/v.videoWidth,H/v.videoHeight)*$('vs').value,w=v.videoWidth*k,h=v.videoHeight*k;g.drawImage(v,W*vx-w/2,H*vy-h/2,w,h)}
+ const z=+$('cs2').value,f=26*z,line=f*1.5,bw=Math.min(W*.9,430*z);g.font=f+'px system-ui';
+ if(mode=='box'){const bh=line*9,x=W*cx,y=H*cy;area=[x,y,bw,bh];g.fillStyle='#0009';g.fillRect(x,y,bw,bh);g.fillStyle='#ffc62b';g.fillText('Live chat',x+12,y+f+6);
+  shown.forEach((m,i)=>{g.fillStyle='#fff';g.fillText(fit(m.name+': '+m.text,bw-24),x+12,y+f+6+line*(i+1))})}
+ if(mode=='pop')shown.filter(m=>Date.now()-m.at<8000).forEach((m,i,a)=>{const t=fit(m.name+': '+m.text,W-80),y=H-30-(a.length-1-i)*(line+8);g.fillStyle='#000b';g.fillRect(20,y-f-4,g.measureText(t).width+28,line);g.fillStyle='#fff';g.fillText(t,34,y)});
+ g.font='bold 30px system-ui';if($('badge').checked&&liveAt){const s=Math.floor((Date.now()-liveAt)/1000),t='LIVE '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0');g.fillStyle='#d63b4a';g.fillRect(20,20,g.measureText(t).width+28,46);g.fillStyle='#fff';g.fillText(t,34,54)}
+ const b=$('banner').value;if(b){g.fillStyle='#ffc62b';g.fillRect(0,80,W,54);g.fillStyle='#1b2030';g.textAlign='center';g.fillText(fit(b,W-30),W/2,118);g.textAlign='left'}}
+let drag;const at=e=>{const c=$('cv'),b=c.getBoundingClientRect();return[(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height]};
+$('cv').onpointerdown=e=>{const[x,y]=at(e),c=$('cv'),[ax,ay,aw,ah]=area,px=x*c.width,py=y*c.height,chat=$('pop').value=='box'&&px>ax&&px<ax+aw&&py>ay&&py<ay+ah;drag={chat,x,y,ox:chat?cx:vx,oy:chat?cy:vy};c.setPointerCapture(e.pointerId)};
+$('cv').onpointermove=e=>{if(!drag)return;const[x,y]=at(e),nx=drag.ox+x-drag.x,ny=drag.oy+y-drag.y;if(drag.chat){cx=nx;cy=ny}else{vx=nx;vy=ny}};
+$('cv').onpointerup=$('cv').onpointercancel=()=>drag=null;
+$('reset').onclick=()=>{vx=vy=.5;cx=.03;cy=.5;$('vs').value=$('cs2').value=1};
+$('shape').onchange=e=>{if(ws){e.target.value=$('cv').width>$('cv').height?'wide':'short';return info('Stop YouTube before changing the shape.')}const t=e.target.value=='short';$('cv').width=t?720:1280;$('cv').height=t?1280:720;$('reset').click()};
+$('brb').onclick=()=>{brb=!brb;$('brb').textContent=brb?'I’m back':'Be right back'};
+for(const[n,a,b]of[['Ding',1300,1300],['Laser',1500,200],['Boom',120,40],['Level up',400,1200]]){const k=document.createElement('button');k.textContent=n;k.onclick=()=>{if(!ac)return info('Press Go live first.');const o=ac.createOscillator(),v=ac.createGain(),t=ac.currentTime;o.frequency.setValueAtTime(a,t);o.frequency.exponentialRampToValueAtTime(b,t+.5);v.gain.setValueAtTime(.3,t);v.gain.exponentialRampToValueAtTime(.001,t+.6);o.connect(v);v.connect(dest);v.connect(ac.destination);o.start();o.stop(t+.6)};$('sfx').append(k,' ')}
+$('screen').onclick=async()=>{if(!ac)return info('Press Go live first.');if(!navigator.mediaDevices.getDisplayMedia)return info('This browser can’t share its screen.');
+ try{const m=await navigator.mediaDevices.getDisplayMedia({video:true,audio:true});$('scr').srcObject=m;$('scr').play();source='scr';if(m.getAudioTracks().length)ac.createMediaStreamSource(m).connect(dest);m.getVideoTracks()[0].onended=()=>source='me'}catch(e){info('Screen sharing didn’t start.')}};
+if(!room)setInterval(draw,33);
+const count=()=>info('LIVE. Viewers: '+viewers.size);
+$('go').onclick=async()=>{$('go').disabled=true;info('Starting…');
+ try{local=await navigator.mediaDevices.getUserMedia({video:true,audio:true})}catch(e){try{local=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e2){$('go').disabled=false;return info('Allow the camera or microphone, then press Go live again.')}}
+ $('me').srcObject=local;$('me').play();
+ if(!ac){ac=new AudioContext();dest=ac.createMediaStreamDestination();const n=ac.createMediaElementSource($('clip'));n.connect(dest);n.connect(ac.destination)}
+ ac.resume();ac.createMediaStreamSource(local).connect(dest);
+ out=new MediaStream([...$('cv').captureStream(30).getVideoTracks(),...dest.stream.getAudioTracks()]);
+ let id;try{id=localStorage.getItem('tcid')}catch(e){}
+ if(!id){id='tc-'+Array.from(crypto.getRandomValues(new Uint32Array(3)),n=>n.toString(36)).join('');try{localStorage.setItem('tcid',id)}catch(e){}}
+ peer=new Peer(id);
+ peer.on('open',()=>{liveAt=Date.now();count();$('end').disabled=false});
+ peer.on('connection',c=>{c.on('open',()=>{viewers.add(c);peer.call(c.peer,out);count()});c.on('data',d=>{const m=clean(d);add(m);toAll({chat:m})});c.on('close',()=>{viewers.delete(c);count()})});
+ peer.on('disconnected',()=>{if(!peer.destroyed)peer.reconnect()});
+ peer.on('error',e=>info('Connection problem: '+e.type+'. Press End stream and try again.'),$('end').disabled=false)};
+$('end').onclick=()=>{stopYT();liveAt=0;$('scr').srcObject?.getTracks().forEach(t=>t.stop());source='me';toAll({end:true});setTimeout(()=>{peer.destroy();viewers.clear();local.getTracks().forEach(t=>t.stop());$('clip').pause();$('go').disabled=false;$('end').disabled=true;info('Stream ended.')},300)};
+$('copy').onclick=async()=>{let id;try{id=localStorage.getItem('tcid')}catch(e){}if(!id)return info('Press Go live once to create your link.');const link=location.href.split('#')[0]+'#watch='+id;try{await navigator.clipboard.writeText(link);info('Link copied.')}catch(e){info(link)}};
+$('black').onclick=()=>{black=!black;$('black').textContent=black?'Show screen':'Hide screen'};
+$('mute').onclick=()=>{const t=local?.getAudioTracks()[0];if(!t)return;t.enabled=!t.enabled;$('mute').textContent=t.enabled?'Mute mic':'Unmute mic'};
+$('file').onchange=e=>{const f=e.target.files[0];if(!f)return;$('clip').src=URL.createObjectURL(f);$('clip').play();source='clip'};
+$('cam').onclick=()=>{source='me';$('clip').pause()};
+let ws,rec,timer;
+const ys=t=>$('ys').textContent=t;
+function stopYT(msg){if(rec&&rec.state!='inactive')rec.stop();rec=null;const w=ws;ws=null;w?.close();$('yt').textContent='Start on YouTube';if(typeof msg=='string')ys(msg)}
+$('yt').onclick=()=>{if(ws)return stopYT('Stopped sending to YouTube.');if(!out||$('end').disabled)return ys('Press Go live first.');
+ const type=['video/webm;codecs=h264,opus','video/x-matroska;codecs=avc1,opus','video/mp4;codecs=avc1,mp4a.40.2'].find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t));
+ if(!type)return ys('This browser can’t make H.264 video, which the free server needs.');
+ const w=ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host);ys('Waking the server. This can take a minute.');$('yt').textContent='Stop YouTube';
+ w.onopen=()=>w.send(JSON.stringify({password:$('pw').value,key:$('key').value.trim()}));
+ w.onmessage=e=>{if(e.data!='ok')return;rec=new MediaRecorder(out,{mimeType:type,videoBitsPerSecond:2e6,videoKeyFrameIntervalDuration:2000});rec.ondataavailable=d=>{if(w.readyState==1)w.send(d.data)};rec.start(500);ys('Sending to YouTube. Check YouTube Studio to see it arrive.')};
+ w.onclose=e=>{if(ws===w)stopYT(e.reason||'Couldn’t reach the server. Open this page from your Render address.')}};
+$('chatgo').onclick=()=>{clearTimeout(timer);const key=$('api').value.trim(),id=($('vid').value.match(/(?:v=|live\/|youtu\.be\/|video\/)([\w-]{11})/)||[])[1],cs=t=>$('cs').textContent=t;
+ if(!key||!id)return cs('Add your API key and the video link.');let chat,page='',first=true;
+ const get=async u=>{const r=await fetch('https://www.googleapis.com/youtube/v3/'+u+'&key='+encodeURIComponent(key)),j=await r.json();if(!r.ok)throw Error(j.error.message);return j};
+ const poll=async()=>{let wait=15000;try{const d=(await get('videos?part=liveStreamingDetails&id='+id)).items[0]?.liveStreamingDetails;chat=d?.activeLiveChatId;cs('YouTube viewers: '+(d?.concurrentViewers??'not shown yet'));
+  if(chat){const j=await get('liveChat/messages?part=snippet,authorDetails&liveChatId='+chat+(page?'&pageToken='+page:''));page=j.nextPageToken;wait=Math.max(wait,j.pollingIntervalMillis);if(!first)for(const m of j.items)add(clean({name:m.authorDetails.displayName,text:m.snippet.displayMessage}));first=false}}catch(e){cs('Chat problem: '+e.message)}timer=setTimeout(poll,wait)};poll()};
+</script></body></html>
